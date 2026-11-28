@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="hi">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -28,9 +28,16 @@
     line-height: 1.5;
   }
   main { max-width: 640px; margin: 0 auto; padding: 20px 16px 40px; }
+  .top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
   h1 { font-size: 1.6rem; margin: 8px 0 4px; }
   h2 { font-size: 1.05rem; margin: 18px 0 6px; }
   .sub { color: var(--muted); margin: 0 0 12px; }
+  .lang { display: flex; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  .lang button {
+    background: transparent; color: var(--text); border: 0; border-radius: 0;
+    padding: 7px 12px; font-size: 0.85rem; font-weight: 600;
+  }
+  .lang button.active { background: var(--accent); color: var(--accent-text); }
   .warn-note {
     background: var(--warn-bg); color: var(--warn);
     border-radius: 10px; padding: 10px 12px; font-size: 0.92rem; margin: 0 0 14px;
@@ -69,14 +76,20 @@
 </head>
 <body>
 <main>
-  <h1>🛡️ Scam Checker</h1>
-  <p class="sub">Koi shak wala SMS, WhatsApp message, link ya UPI request neeche paste karo.</p>
-  <p class="warn-note">⚠️ Yahan apna OTP, PIN, password ya card number kabhi paste mat karna.</p>
+  <div class="top">
+    <h1>🛡️ Scam Checker</h1>
+    <div class="lang" role="group" aria-label="Language">
+      <button id="lang-en" type="button">English</button>
+      <button id="lang-hi" type="button">Hinglish</button>
+    </div>
+  </div>
+  <p class="sub" data-i18n="sub"></p>
+  <p class="warn-note" data-i18n="warnNote"></p>
 
-  <textarea id="msg" maxlength="5000" placeholder="Message yahan paste karo..."></textarea>
+  <textarea id="msg" maxlength="5000"></textarea>
   <div class="row">
-    <button id="btn" type="button">Check karo</button>
-    <button id="clear" class="secondary" type="button">Saaf karo</button>
+    <button id="btn" type="button"></button>
+    <button id="clear" class="secondary" type="button" data-i18n="clear"></button>
   </div>
 
   <div id="error" hidden></div>
@@ -85,19 +98,49 @@
     <div id="badge"></div>
     <div class="bar"><div id="fill"></div></div>
     <p class="score-text" id="scoreText"></p>
-    <h2>Kyun?</h2>
+    <h2 data-i18n="why"></h2>
     <ul id="reasons"></ul>
-    <h2>Ab kya karo</h2>
+    <h2 data-i18n="whatNow"></h2>
     <ul id="advice"></ul>
   </div>
 
-  <p class="foot">
-    Ye sirf ek madad hai, 100% guarantee nahi. Shak ho toh bank ya company ko unke official number par khud call karo.
-    Aapka message kahin save nahi hota.
-  </p>
+  <p class="foot" data-i18n="foot"></p>
 </main>
 
 <script>
+  const I18N = {
+    en: {
+      sub: "Paste a suspicious SMS, WhatsApp message, link or UPI request below.",
+      warnNote: "⚠️ Never paste your OTP, PIN, password or card number here.",
+      placeholder: "Paste the message here...",
+      check: "Check",
+      checking: "Checking...",
+      clear: "Clear",
+      empty: "Please paste a message first.",
+      failed: "Something went wrong. Please try again.",
+      why: "Why?",
+      whatNow: "What to do now",
+      score: "Risk score",
+      noFlag: "No major red flag found.",
+      foot: "This is only a helper, not a 100% guarantee. If in doubt, call your bank or the company yourself on their official number. Your message is not saved."
+    },
+    hi: {
+      sub: "Koi shak wala SMS, WhatsApp message, link ya UPI request neeche paste karo.",
+      warnNote: "⚠️ Yahan apna OTP, PIN, password ya card number kabhi paste mat karna.",
+      placeholder: "Message yahan paste karo...",
+      check: "Check karo",
+      checking: "Check ho raha hai...",
+      clear: "Saaf karo",
+      empty: "Pehle koi message paste karo.",
+      failed: "Kuch gadbad ho gayi. Dobara try karo.",
+      why: "Kyun?",
+      whatNow: "Ab kya karo",
+      score: "Risk score",
+      noFlag: "Koi bada red flag nahi mila.",
+      foot: "Ye sirf ek madad hai, 100% guarantee nahi. Shak ho toh bank ya company ko unke official number par khud call karo. Aapka message kahin save nahi hota."
+    }
+  };
+
   const msg = document.getElementById("msg");
   const btn = document.getElementById("btn");
   const clearBtn = document.getElementById("clear");
@@ -108,51 +151,90 @@
   const scoreText = document.getElementById("scoreText");
   const reasonsList = document.getElementById("reasons");
   const adviceList = document.getElementById("advice");
+  const langEn = document.getElementById("lang-en");
+  const langHi = document.getElementById("lang-hi");
+
+  let lang = "en";
+  try {
+    const saved = localStorage.getItem("lang");
+    if (saved === "en" || saved === "hi") { lang = saved; }
+  } catch (e) { /* storage band ho toh koi dikkat nahi */ }
+
+  let lastData = null;     // pichla result, taaki language badalne pe dobara dikha sakein
+  let lastErrorKey = null; // pichla error, taaki uska bhi translation badal sake
+  let busy = false;
+
+  function t(key) { return I18N[lang][key]; }
 
   function fillList(listEl, items) {
     listEl.textContent = "";
-    items.forEach(function (t) {
+    items.forEach(function (text) {
       const li = document.createElement("li");
-      li.textContent = t;
+      li.textContent = text;
       listEl.appendChild(li);
     });
   }
 
-  function showError(text) {
+  function showError(key) {
+    lastErrorKey = key;
+    lastData = null;
     resultBox.hidden = true;
-    errorBox.textContent = text;
+    errorBox.textContent = t(key);
     errorBox.hidden = false;
   }
 
   function render(data) {
+    lastData = data;
+    lastErrorKey = null;
     errorBox.hidden = true;
+
     const cls = data.level === "Khatarnak" ? "danger" : data.level === "Shak wala" ? "warn" : "ok";
     const icon = cls === "danger" ? "🚨 " : cls === "warn" ? "⚠️ " : "✅ ";
+    const levelText = lang === "en" ? data.level_en : data.level;
+    const reasons = lang === "en" ? data.reasons_en : data.reasons;
+    const advice = lang === "en" ? data.advice_en : data.advice;
 
-    badge.textContent = icon + data.level;
+    badge.textContent = icon + levelText;
     badge.className = cls;
-    resultBox.className = "";
-    resultBox.style.color = "";
     fill.parentElement.className = "bar " + cls;
     fill.style.width = data.score + "%";
-    scoreText.textContent = "Risk score: " + data.score + " / 100";
+    scoreText.textContent = t("score") + ": " + data.score + " / 100";
 
-    const reasons = data.reasons.length
-      ? data.reasons
-      : ["Koi bada red flag nahi mila."];
-    fillList(reasonsList, reasons);
-    fillList(adviceList, data.advice);
+    fillList(reasonsList, reasons.length ? reasons : [t("noFlag")]);
+    fillList(adviceList, advice);
     resultBox.hidden = false;
+  }
+
+  function applyLang() {
+    document.documentElement.lang = "en";
+    document.querySelectorAll("[data-i18n]").forEach(function (el) {
+      el.textContent = t(el.getAttribute("data-i18n"));
+    });
+    msg.placeholder = t("placeholder");
+    btn.textContent = busy ? t("checking") : t("check");
+    langEn.className = lang === "en" ? "active" : "";
+    langHi.className = lang === "hi" ? "active" : "";
+    langEn.setAttribute("aria-pressed", lang === "en" ? "true" : "false");
+    langHi.setAttribute("aria-pressed", lang === "hi" ? "true" : "false");
+    if (lastData) { render(lastData); }
+    else if (lastErrorKey) { showError(lastErrorKey); }
+  }
+
+  function setLang(next) {
+    lang = next;
+    try { localStorage.setItem("lang", next); } catch (e) { /* ignore */ }
+    applyLang();
   }
 
   async function check() {
     const text = msg.value.trim();
     if (!text) {
-      showError("Pehle koi message paste karo.");
+      showError("empty");
       return;
     }
+    busy = true;
     btn.disabled = true;
-    btn.textContent = "Check ho raha hai...";
+    btn.textContent = t("checking");
     try {
       const res = await fetch("/check", {
         method: "POST",
@@ -164,10 +246,11 @@
       }
       render(await res.json());
     } catch (e) {
-      showError("Kuch gadbad ho gayi. Dobara try karo.");
+      showError("failed");
     } finally {
+      busy = false;
       btn.disabled = false;
-      btn.textContent = "Check karo";
+      btn.textContent = t("check");
     }
   }
 
@@ -176,8 +259,14 @@
     msg.value = "";
     resultBox.hidden = true;
     errorBox.hidden = true;
+    lastData = null;
+    lastErrorKey = null;
     msg.focus();
   });
+  langEn.addEventListener("click", function () { setLang("en"); });
+  langHi.addEventListener("click", function () { setLang("hi"); });
+
+  applyLang();
 </script>
 </body>
 </html>
